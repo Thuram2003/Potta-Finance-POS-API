@@ -22,6 +22,12 @@ namespace PottaAPI.Models
         public string? InstanviToken { get; set; }
         public string? OrganizationId { get; set; }
         public string? BranchId { get; set; }
+
+        /// <summary>
+        /// Optional POS preferences (additive — older clients ignore this field).
+        /// Prefer refreshing via GET /api/Settings/pos when the setting may have changed.
+        /// </summary>
+        public PosSettingsDto? PosSettings { get; set; }
     }
 
     /// <summary>

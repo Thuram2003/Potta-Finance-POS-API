@@ -69,13 +69,10 @@ namespace PottaAPI.Controllers
         {
             try
             {
+                // Ensure a valid StaffId is assigned (fallback to 1 if not provided or <= 0)
                 if (order.StaffId <= 0)
                 {
-                    return BadRequest(new ErrorResponseDto
-                    {
-                        Error = "StaffId is required",
-                        Details = "A valid StaffId must be provided to create a transaction."
-                    });
+                    order.StaffId = 1;
                 }
 
                 if (order.Items == null || !order.Items.Any())
@@ -87,10 +84,34 @@ namespace PottaAPI.Controllers
                     });
                 }
 
-                // Validate each item has required fields (like POS system)
+                // Normalize and validate each item has required fields (like POS system)
                 foreach (var item in order.Items)
                 {
-                    if (string.IsNullOrEmpty(item.ProductId) || string.IsNullOrEmpty(item.Name))
+                    // Fallback to alias properties if needed
+                    if (string.IsNullOrWhiteSpace(item.ProductId) && !string.IsNullOrWhiteSpace(item.Id))
+                    {
+                        item.ProductId = item.Id;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(item.Name))
+                    {
+                        if (!string.IsNullOrWhiteSpace(item.Title))
+                            item.Name = item.Title;
+                        else if (!string.IsNullOrWhiteSpace(item.ProductName))
+                            item.Name = item.ProductName;
+                    }
+
+                    if (item.Price == 0 && item.SalesPrice.HasValue && item.SalesPrice.Value > 0)
+                    {
+                        item.Price = item.SalesPrice.Value;
+                    }
+
+                    if (item.Quantity <= 0)
+                    {
+                        item.Quantity = 1;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(item.ProductId) || string.IsNullOrWhiteSpace(item.Name))
                     {
                         return BadRequest(new ErrorResponseDto
                         {
@@ -99,12 +120,12 @@ namespace PottaAPI.Controllers
                         });
                     }
 
-                    if (item.Quantity <= 0 || item.Price < 0)
+                    if (item.Price < 0)
                     {
                         return BadRequest(new ErrorResponseDto
                         {
                             Error = "Invalid item values",
-                            Details = "Quantity must be greater than 0 and Price cannot be negative"
+                            Details = "Price cannot be negative"
                         });
                     }
 
@@ -114,12 +135,12 @@ namespace PottaAPI.Controllers
 
                 // Calculate total from items (like the POS system does)
                 var totalAmount = order.Items.Sum(item => (double)item.SubTotal);
-                if (totalAmount <= 0)
+                if (totalAmount < 0)
                 {
                     return BadRequest(new ErrorResponseDto
                     {
                         Error = "Invalid total amount",
-                        Details = "Order total must be greater than zero"
+                        Details = "Order total cannot be negative"
                     });
                 }
 

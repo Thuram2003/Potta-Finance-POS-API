@@ -13,11 +13,13 @@ namespace PottaAPI.Services
     public class StaffService : IStaffService
     {
         private readonly string _connectionString;
+        private readonly IPosSettingsService _posSettingsService;
         private const int CODE_EXPIRY_HOURS = 24;
 
-        public StaffService(IConnectionStringProvider connectionStringProvider)
+        public StaffService(IConnectionStringProvider connectionStringProvider, IPosSettingsService posSettingsService)
         {
             _connectionString = connectionStringProvider.GetConnectionString();
+            _posSettingsService = posSettingsService;
         }
 
         // Authenticate staff with daily code
@@ -69,6 +71,16 @@ namespace PottaAPI.Services
                 // Get organization credentials for Instanvi token
                 var (instanviToken, organizationId, branchId) = await GetOrganizationInfoAsync();
 
+                PosSettingsDto? posSettings = null;
+                try
+                {
+                    posSettings = await _posSettingsService.GetPosSettingsAsync();
+                }
+                catch
+                {
+                    // Non-fatal — login still succeeds without settings
+                }
+
                 return new StaffLoginResponse
                 {
                     Success = true,
@@ -77,7 +89,8 @@ namespace PottaAPI.Services
                     SessionToken = sessionToken,
                     InstanviToken = instanviToken,
                     OrganizationId = organizationId,
-                    BranchId = branchId
+                    BranchId = branchId,
+                    PosSettings = posSettings
                 };
             }
             catch (Exception ex)

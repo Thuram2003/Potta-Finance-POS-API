@@ -22,6 +22,11 @@ namespace PottaAPI.Services
         {
             try
             {
+                if (transaction.StaffId <= 0)
+                {
+                    transaction.StaffId = 1;
+                }
+
                 if (_taxService != null)
                 {
                     await _taxService.UpdateOrderItemTaxesAsync(transaction.Items);
@@ -63,13 +68,13 @@ namespace PottaAPI.Services
                     {
                         TransactionId = transactionId,
                         CartItems = cartItemsJson,
-                        CustomerId = (object?)transaction.CustomerId ?? DBNull.Value,
-                        TableId = (object?)transaction.TableId ?? DBNull.Value,
+                        CustomerId = string.IsNullOrWhiteSpace(transaction.CustomerId) ? DBNull.Value : (object)transaction.CustomerId,
+                        TableId = string.IsNullOrWhiteSpace(transaction.TableId) ? DBNull.Value : (object)transaction.TableId,
                         TableNumber = transaction.TableNumber.HasValue ? (object)transaction.TableNumber.Value : DBNull.Value,
-                        TableName = (object?)transaction.TableName ?? DBNull.Value,
-                        SeatIds = (object?)transaction.SeatIds ?? DBNull.Value,
-                        StaffId = transaction.StaffId,
-                        Notes = (object?)transaction.Notes ?? DBNull.Value,
+                        TableName = string.IsNullOrWhiteSpace(transaction.TableName) ? DBNull.Value : (object)transaction.TableName,
+                        SeatIds = string.IsNullOrWhiteSpace(transaction.SeatIds) ? DBNull.Value : (object)transaction.SeatIds,
+                        StaffId = transaction.StaffId <= 0 ? 1 : transaction.StaffId,
+                        Notes = string.IsNullOrWhiteSpace(transaction.Notes) ? DBNull.Value : (object)transaction.Notes,
                         CreatedDate = DateTime.Now,
                         ModifiedDate = DateTime.Now,
                         Status = "Pending",
@@ -102,6 +107,13 @@ namespace PottaAPI.Services
 
                             Console.WriteLine($"✅ Auto-marked {seatIdList.Length} seat(s) as Occupied for order {transactionId}");
                         }
+                    }
+
+                    // Sync table status after seat/order changes
+                    if (!string.IsNullOrEmpty(transaction.TableId))
+                    {
+                        await SyncTableStatusFromSeatsAndOrdersAsync(connection, transaction.TableId, dbTransaction);
+                        Console.WriteLine($"✅ Synced table status for table {transaction.TableId}");
                     }
 
                     dbTransaction.Commit();
@@ -1059,6 +1071,81 @@ namespace PottaAPI.Services
 
             if (trimmed.Length < 2) return false;
             return true;
+        }
+
+        /// <summary>
+        /// Syncs table status based on seats (if seat selection enabled) AND pending orders.
+        /// Respects Reserved/Not Available manual holds.
+        /// </summary>
+        private static async Task SyncTableStatusFromSeatsAndOrdersAsync(
+            SqliteConnection connection, 
+            string tableId, 
+            SqliteTransaction? transaction = null)
+        {
+            var currentStatus = await connection.ExecuteScalarAsync<string?>(
+                "SELECT status FROM Tables WHERE tableId = @tableId AND isActive = 1",
+                new { tableId }, transaction);
+
+            if (string.IsNullOrEmpty(currentStatus))
+                return;
+
+            // Manual hold states should not be overwritten
+            if (string.Equals(currentStatus, "Reserved", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(currentStatus, "Not Available", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            // Check if there are any pending/active orders on this table
+            var orderCount = await connection.ExecuteScalarAsync<long>(
+                @"SELECT COUNT(*) FROM WaitingTransactions 
+                  WHERE TableId = @tableId AND Status != 'Completed' AND Status != 'Cancelled'",
+                new { tableId }, transaction);
+
+            // Check seat occupancy (if seats exist)
+            var seatSql = @"
+                SELECT COUNT(*) as TotalSeats,
+                       SUM(CASE WHEN status = 'Occupied' THEN 1 ELSE 0 END) as OccupiedSeats
+                FROM Seats
+                WHERE tableId = @tableId AND isActive = 1";
+
+            var seatResult = await connection.QueryFirstOrDefaultAsync<(long TotalSeats, long? OccupiedSeats)>(
+                seatSql, new { tableId }, transaction);
+
+            var totalSeats = (int)seatResult.TotalSeats;
+            var occupiedSeats = (int)(seatResult.OccupiedSeats ?? 0);
+
+            string newStatus;
+
+            // If there are orders OR any occupied seats, table should be Occupied (or Available if partial)
+            if (orderCount > 0 || occupiedSeats > 0)
+            {
+                // If seat selection is enabled and not all seats are occupied, keep Available
+                if (totalSeats > 0 && occupiedSeats < totalSeats)
+                    newStatus = "Available"; // Partial occupancy
+                else
+                    newStatus = "Occupied"; // Full occupancy or orders without seat selection
+            }
+            else
+            {
+                newStatus = "Available";
+            }
+
+            if (string.Equals(currentStatus, newStatus, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            await connection.ExecuteAsync(@"
+                UPDATE Tables SET
+                    status = @status,
+                    modifiedDate = @modifiedDate,
+                    isSynced = 0
+                WHERE tableId = @tableId AND isActive = 1",
+                new
+                {
+                    status = newStatus,
+                    modifiedDate = DateTime.UtcNow,
+                    tableId
+                }, transaction);
         }
 
         private class WaitingTransactionRaw

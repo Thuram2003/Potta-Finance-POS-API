@@ -22,5 +22,11 @@ namespace PottaAPI.Services.Interfaces
         /// Mobile use case: Display floor plan with tables and elements
         /// </summary>
         Task<FloorPlanDetailDto?> GetFloorPlanByIdAsync(string floorPlanId);
+
+        /// <summary>
+        /// Get all active floor plans with their positioned elements in one response.
+        /// Mobile use case: avoid N+1 detail requests when loading the tables screen.
+        /// </summary>
+        Task<List<FloorPlanDetailDto>> GetFloorPlansWithElementsAsync();
     }
 }

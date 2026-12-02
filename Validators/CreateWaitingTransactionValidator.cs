@@ -9,8 +9,8 @@ namespace PottaAPI.Validators
         public CreateWaitingTransactionValidator()
         {
             RuleFor(x => x.StaffId)
-                .GreaterThan(0)
-                .WithMessage("StaffId must be greater than 0");
+                .GreaterThanOrEqualTo(0)
+                .WithMessage("StaffId cannot be negative");
 
             RuleFor(x => x.Items)
                 .NotEmpty()
@@ -21,11 +21,11 @@ namespace PottaAPI.Validators
             RuleForEach(x => x.Items).ChildRules(item =>
             {
                 item.RuleFor(x => x.ProductId)
-                    .NotEmpty()
+                    .Must((itemDto, prodId) => !string.IsNullOrWhiteSpace(prodId) || !string.IsNullOrWhiteSpace(itemDto.Id))
                     .WithMessage("ProductId is required for each item");
 
                 item.RuleFor(x => x.Name)
-                    .NotEmpty()
+                    .Must((itemDto, name) => !string.IsNullOrWhiteSpace(name) || !string.IsNullOrWhiteSpace(itemDto.Title) || !string.IsNullOrWhiteSpace(itemDto.ProductName))
                     .WithMessage("Product name is required for each item")
                     .MaximumLength(200)
                     .WithMessage("Product name cannot exceed 200 characters");
@@ -44,17 +44,13 @@ namespace PottaAPI.Validators
             });
 
             RuleFor(x => x.TableId)
-                .NotEmpty()
-                .When(x => !string.IsNullOrEmpty(x.TableId))
-                .WithMessage("TableId must be valid if provided")
                 .MaximumLength(50)
+                .When(x => !string.IsNullOrWhiteSpace(x.TableId))
                 .WithMessage("TableId cannot exceed 50 characters");
 
             RuleFor(x => x.CustomerId)
-                .NotEmpty()
-                .When(x => !string.IsNullOrEmpty(x.CustomerId))
-                .WithMessage("CustomerId must be valid if provided")
                 .MaximumLength(50)
+                .When(x => !string.IsNullOrWhiteSpace(x.CustomerId))
                 .WithMessage("CustomerId cannot exceed 50 characters");
         }
     }

@@ -26,7 +26,11 @@ namespace PottaAPI.Controllers
         }
 
         /// <summary>List all active floor plans (name and summary only).</summary>
-        /// <remarks>Use this to show a floor plan selector. Call <c>GET /api/floorplans/{id}</c> to get the full layout.</remarks>
+        /// <remarks>
+        /// Use this to show a floor plan selector. Prefer <c>GET /api/FloorPlans/full</c> when loading the tables screen
+        /// to avoid N detail requests. For a single floor, call <c>GET /api/FloorPlans/{id}</c>.
+        /// Merge live table status from <c>GET /api/Tables</c> — do not call <c>GET /api/Tables/{id}</c> per table.
+        /// </remarks>
         /// <response code="200">List of floor plans</response>
         /// <response code="500">Database error</response>
         [HttpGet]
@@ -45,18 +49,41 @@ namespace PottaAPI.Controllers
             }
         }
 
+        /// <summary>Get all active floor plans with full element layouts in one response.</summary>
+        /// <remarks>
+        /// Preferred for the mobile tables screen. Returns every active floor plan with canvas size and elements.
+        /// Merge live table status from <c>GET /api/Tables</c> rather than per-table status calls.
+        /// </remarks>
+        /// <response code="200">All active floor plans with elements</response>
+        /// <response code="500">Database error</response>
+        [HttpGet("full")]
+        [ProducesResponseType(typeof(List<FloorPlanDetailDto>), 200)]
+        [ProducesResponseType(500)]
+        public async Task<ActionResult<List<FloorPlanDetailDto>>> GetFloorPlansFull()
+        {
+            try
+            {
+                var floorPlans = await _floorPlanService.GetFloorPlansWithElementsAsync();
+                return Ok(floorPlans);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Error retrieving floor plans with elements", error = ex.Message });
+            }
+        }
+
         /// <summary>Get a floor plan with all its positioned elements (tables, walls, decorations, etc.).</summary>
         /// <remarks>
         /// Returns the canvas dimensions and every element with its position, size, rotation, and z-index.
-        /// Use this to render the floor plan on mobile:
+        /// Use this to render a single floor plan on mobile:
         ///
         /// - Set canvas to <c>canvasWidth × canvasHeight</c>
         /// - Snap elements to <c>gridSpacing</c> (50 px)
         /// - Position each element using <c>xPosition</c>, <c>yPosition</c>, <c>width</c>, <c>height</c>
         /// - Apply <c>rotation</c> if non-zero
         /// - Render in ascending <c>zIndex</c> order
-        /// - For table elements, call <c>GET /api/tables/{tableId}</c> for live status
-        /// - For seat layout, call <c>GET /api/tables/{tableId}/seats</c>
+        /// - For live table status, merge from <c>GET /api/Tables</c> (do not N× call <c>GET /api/Tables/{tableId}</c>)
+        /// - For seat layout when needed, call <c>GET /api/Tables/{tableId}/seats</c>
         /// </remarks>
         /// <param name="id">Floor plan unique identifier</param>
         /// <response code="200">Floor plan with all positioned elements</response>

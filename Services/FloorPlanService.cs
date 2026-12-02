@@ -52,8 +52,35 @@ namespace PottaAPI.Services
         {
             using var connection = new SqliteConnection(_connectionString);
             await connection.OpenAsync();
+            return await LoadFloorPlanDetailAsync(connection, floorPlanId);
+        }
 
-            // Get floor plan metadata
+        public async Task<List<FloorPlanDetailDto>> GetFloorPlansWithElementsAsync()
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync();
+
+            var listSql = @"
+                SELECT floorPlanId
+                FROM FloorPlans
+                WHERE isActive = 1
+                ORDER BY floorNumber ASC";
+
+            var ids = (await connection.QueryAsync<string>(listSql)).ToList();
+            var results = new List<FloorPlanDetailDto>(ids.Count);
+
+            foreach (var id in ids)
+            {
+                var detail = await LoadFloorPlanDetailAsync(connection, id);
+                if (detail != null)
+                    results.Add(detail);
+            }
+
+            return results;
+        }
+
+        private static async Task<FloorPlanDetailDto?> LoadFloorPlanDetailAsync(SqliteConnection connection, string floorPlanId)
+        {
             var floorPlanSql = @"
                 SELECT floorPlanId, floorName, floorNumber, isActive, 
                        createdDate, modifiedDate
@@ -63,11 +90,8 @@ namespace PottaAPI.Services
             var floorPlan = await connection.QueryFirstOrDefaultAsync<FloorPlanDetailDto>(floorPlanSql, new { floorPlanId });
 
             if (floorPlan == null)
-            {
                 return null;
-            }
 
-            // Get all elements for this floor plan
             // CAST to REAL to ensure proper double conversion from SQLite
             var elementsSql = @"
                 SELECT 
@@ -87,12 +111,13 @@ namespace PottaAPI.Services
                     fpe.isLocked,
                     fpe.createdDate,
                     fpe.modifiedDate,
+                    t.tableId as TableId,
                     t.tableName,
                     t.tableNumber,
                     t.capacity,
-                    t.status as tableStatus,
-                    t.size as tableSize,
-                    t.shape as tableShape
+                    t.status as Status,
+                    t.size as Size,
+                    t.shape as Shape
                 FROM FloorPlanElements fpe
                 LEFT JOIN Tables t ON fpe.tableId = t.tableId AND t.isActive = 1
                 WHERE fpe.floorPlanId = @floorPlanId
@@ -106,31 +131,25 @@ namespace PottaAPI.Services
                     return element;
                 },
                 new { floorPlanId },
-                splitOn: "tableName"
+                splitOn: "TableId"
             );
 
             floorPlan.Elements = elements.ToList();
 
-            // Calculate canvas dimensions based on element positions
             if (floorPlan.Elements.Any())
             {
                 var maxX = floorPlan.Elements.Max(e => e.XPosition + e.Width);
                 var maxY = floorPlan.Elements.Max(e => e.YPosition + e.Height);
-
-                // Use desktop default canvas size (1200x800) or calculated size, whichever is larger
-                floorPlan.CanvasWidth = Math.Max(1200, maxX + 50); // Add 50px padding
-                floorPlan.CanvasHeight = Math.Max(800, maxY + 50); // Add 50px padding
+                floorPlan.CanvasWidth = Math.Max(1200, maxX + 50);
+                floorPlan.CanvasHeight = Math.Max(800, maxY + 50);
             }
             else
             {
-                // Default canvas size when no elements
                 floorPlan.CanvasWidth = 1200;
                 floorPlan.CanvasHeight = 800;
             }
 
-            // Set grid spacing (matches desktop implementation)
             floorPlan.GridSpacing = 50;
-
             return floorPlan;
         }
 

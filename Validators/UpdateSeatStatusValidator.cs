@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using FluentValidation;
 using PottaAPI.Models;
 
@@ -19,7 +21,7 @@ namespace PottaAPI.Validators
             RuleFor(x => x.Status)
                 .NotEmpty()
                 .WithMessage("Status is required")
-                .Must(status => ValidStatuses.Contains(status))
+                .Must(status => ValidStatuses.Any(v => string.Equals(v, status, StringComparison.OrdinalIgnoreCase)))
                 .WithMessage($"Status must be one of: {string.Join(", ", ValidStatuses)}");
 
             // CustomerId is optional mobile staff select seats before a customer

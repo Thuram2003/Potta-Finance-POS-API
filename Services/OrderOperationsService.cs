@@ -175,42 +175,54 @@ public class OrderOperationsService : IOrderOperationsService
         var targetTable = await _tableService.GetTableByIdAsync(request.TargetTableId)
             ?? throw new KeyNotFoundException($"Target table {request.TargetTableId} not found");
 
-        // Removed occupancy validation - allow moving to any table for now
-
         using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync();
-        await connection.ExecuteAsync(@"
-            UPDATE WaitingTransactions 
-            SET TableId = @targetTableId, TableNumber = @targetTableNumber, 
-                TableName = @targetTableName, ModifiedDate = @modifiedDate
-            WHERE TransactionId = @transactionId",
-            new
-            {
-                targetTableId = targetTable.TableId,
-                targetTableNumber = targetTable.TableNumber,
-                targetTableName = targetTable.TableName ?? "",
-                modifiedDate = DateTime.Now,
-                transactionId = request.TransactionId
-            });
+        using var dbTransaction = connection.BeginTransaction();
 
-        // Set source table to Available only if it exists
-        if (sourceTable != null)
-            await _tableService.UpdateTableStatusAsync(sourceTable.TableId, new UpdateTableStatusDTO
-            { Status = "Available", CustomerId = null, TransactionId = null });
-
-        // Do NOT update target table status - keep it as Available for now
-        // This allows multiple orders to move to the same table without validation errors
-
-        return new MoveOrderResponse
+        try
         {
-            TransactionId = request.TransactionId,
-            FromTableId = sourceTableId,
-            FromTableName = sourceTable?.TableName ?? "Unknown",
-            ToTableId = targetTable.TableId,
-            ToTableName = targetTable.TableName ?? "",
-            MovedAt = DateTime.Now,
-            Message = $"Order moved to {targetTable.TableName}"
-        };
+            // Update the transaction's table assignment
+            await connection.ExecuteAsync(@"
+                UPDATE WaitingTransactions 
+                SET TableId = @targetTableId, TableNumber = @targetTableNumber, 
+                    TableName = @targetTableName, ModifiedDate = @modifiedDate
+                WHERE TransactionId = @transactionId",
+                new
+                {
+                    targetTableId = targetTable.TableId,
+                    targetTableNumber = targetTable.TableNumber,
+                    targetTableName = targetTable.TableName ?? "",
+                    modifiedDate = DateTime.Now,
+                    transactionId = request.TransactionId
+                }, dbTransaction);
+
+            // Recompute source table status (if it exists)
+            if (!string.IsNullOrEmpty(sourceTableId))
+            {
+                await RecomputeTableStatusAsync(connection, sourceTableId, dbTransaction);
+            }
+
+            // Recompute target table status
+            await RecomputeTableStatusAsync(connection, targetTable.TableId, dbTransaction);
+
+            dbTransaction.Commit();
+
+            return new MoveOrderResponse
+            {
+                TransactionId = request.TransactionId,
+                FromTableId = sourceTableId,
+                FromTableName = sourceTable?.TableName ?? "Unknown",
+                ToTableId = targetTable.TableId,
+                ToTableName = targetTable.TableName ?? "",
+                MovedAt = DateTime.Now,
+                Message = $"Order moved to {targetTable.TableName}"
+            };
+        }
+        catch
+        {
+            dbTransaction.Rollback();
+            throw;
+        }
     }
 
     public async Task<RefireToKitchenResponse> RefireToKitchenAsync(RefireToKitchenRequest request)
@@ -345,10 +357,13 @@ public class OrderOperationsService : IOrderOperationsService
                     new { id }, dbTransaction);
             }
 
+            // Set transaction ID and recompute target table status (respects seat rules)
             await connection.ExecuteAsync(@"
-                UPDATE Tables SET status = 'Occupied', currentTransactionId = @transactionId
+                UPDATE Tables SET currentTransactionId = @transactionId
                 WHERE tableId = @tableId",
                 new { transactionId = newTransactionId, tableId = request.TargetTableId }, dbTransaction);
+
+            await RecomputeTableStatusAsync(connection, request.TargetTableId, dbTransaction);
 
             dbTransaction.Commit();
         }
@@ -402,6 +417,81 @@ public class OrderOperationsService : IOrderOperationsService
             return false;
 
         return JsonConvert.SerializeObject(a.AppliedModifiers) == JsonConvert.SerializeObject(b.AppliedModifiers);
+    }
+
+    /// <summary>
+    /// Recomputes table status based on pending orders and seat occupancy.
+    /// Respects Reserved/Not Available manual holds.
+    /// </summary>
+    private static async Task RecomputeTableStatusAsync(
+        SqliteConnection connection,
+        string tableId,
+        SqliteTransaction? transaction = null)
+    {
+        var currentStatus = await connection.ExecuteScalarAsync<string?>(
+            "SELECT status FROM Tables WHERE tableId = @tableId AND isActive = 1",
+            new { tableId }, transaction);
+
+        if (string.IsNullOrEmpty(currentStatus))
+            return;
+
+        // Manual hold states should not be overwritten
+        if (string.Equals(currentStatus, "Reserved", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(currentStatus, "Not Available", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // Check if there are any pending/active orders on this table
+        var orderCount = await connection.ExecuteScalarAsync<long>(
+            @"SELECT COUNT(*) FROM WaitingTransactions 
+              WHERE TableId = @tableId AND Status != 'Completed' AND Status != 'Cancelled'",
+            new { tableId }, transaction);
+
+        // Check seat occupancy (if seats exist)
+        var seatSql = @"
+            SELECT COUNT(*) as TotalSeats,
+                   SUM(CASE WHEN status = 'Occupied' THEN 1 ELSE 0 END) as OccupiedSeats
+            FROM Seats
+            WHERE tableId = @tableId AND isActive = 1";
+
+        var seatResult = await connection.QueryFirstOrDefaultAsync<(long TotalSeats, long? OccupiedSeats)>(
+            seatSql, new { tableId }, transaction);
+
+        var totalSeats = (int)seatResult.TotalSeats;
+        var occupiedSeats = (int)(seatResult.OccupiedSeats ?? 0);
+
+        string newStatus;
+
+        // If there are orders OR any occupied seats, table should be Occupied (or Available if partial)
+        if (orderCount > 0 || occupiedSeats > 0)
+        {
+            // If seat selection is enabled and not all seats are occupied, keep Available
+            if (totalSeats > 0 && occupiedSeats < totalSeats)
+                newStatus = "Available"; // Partial occupancy
+            else
+                newStatus = "Occupied"; // Full occupancy or orders without seat selection
+        }
+        else
+        {
+            newStatus = "Available";
+        }
+
+        if (string.Equals(currentStatus, newStatus, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        await connection.ExecuteAsync(@"
+            UPDATE Tables SET
+                status = @status,
+                modifiedDate = @modifiedDate,
+                isSynced = 0
+            WHERE tableId = @tableId AND isActive = 1",
+            new
+            {
+                status = newStatus,
+                modifiedDate = DateTime.UtcNow,
+                tableId
+            }, transaction);
     }
 
     public async Task<MobileCompletePaymentResponse> MobileCompletePaymentAsync(MobileCompletePaymentRequest request)
@@ -545,14 +635,50 @@ public class OrderOperationsService : IOrderOperationsService
                 "DELETE FROM WaitingTransactions WHERE TransactionId = @transactionId",
                 new { transactionId = request.TransactionId }, dbTransaction);
 
-            // 9. Update table status if applicable
+            // 9. Update table and seat status if applicable - check remaining orders first
             if (!string.IsNullOrEmpty(waitingTransaction.TableId))
             {
-                await connection.ExecuteAsync(@"
-                    UPDATE Tables 
-                    SET status = 'Available', currentTransactionId = NULL, currentCustomerId = NULL
-                    WHERE tableId = @tableId",
+                // Check if there are any other pending orders on this table
+                var remainingOrders = await connection.ExecuteScalarAsync<long>(
+                    @"SELECT COUNT(*) FROM WaitingTransactions 
+                      WHERE TableId = @tableId AND Status != 'Completed' AND Status != 'Cancelled'",
                     new { tableId = waitingTransaction.TableId }, dbTransaction);
+
+                if (remainingOrders == 0)
+                {
+                    // Get current table status to preserve Reserved/Not Available
+                    var currentStatus = await connection.ExecuteScalarAsync<string?>(
+                        "SELECT status FROM Tables WHERE tableId = @tableId AND isActive = 1",
+                        new { tableId = waitingTransaction.TableId }, dbTransaction);
+
+                    // Only free table if it's not Reserved or Not Available
+                    if (!string.Equals(currentStatus, "Reserved", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(currentStatus, "Not Available", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await connection.ExecuteAsync(@"
+                            UPDATE Tables 
+                            SET status = 'Available', currentTransactionId = NULL, currentCustomerId = NULL
+                            WHERE tableId = @tableId",
+                            new { tableId = waitingTransaction.TableId }, dbTransaction);
+
+                        // Free all seats on the table
+                        await connection.ExecuteAsync(@"
+                            UPDATE Seats 
+                            SET status = 'Available', customerId = NULL
+                            WHERE tableId = @tableId",
+                            new { tableId = waitingTransaction.TableId }, dbTransaction);
+                        
+                        Console.WriteLine($"✅ Table {waitingTransaction.TableId} freed (no remaining orders)");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"ℹ️ Table {waitingTransaction.TableId} status preserved as {currentStatus}");
+                    }
+                }
+                else
+                {
+                    Console.WriteLine($"ℹ️ Table {waitingTransaction.TableId} has {remainingOrders} remaining order(s), not freed");
+                }
             }
 
             // 10. Clean up any pending bill requests for this transaction

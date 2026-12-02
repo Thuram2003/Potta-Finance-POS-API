@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace PottaAPI.Models
 {
@@ -32,12 +33,10 @@ namespace PottaAPI.Models
     public class CreateWaitingTransactionDto
     {
         /// <summary>
-        /// Staff member ID creating the order (required)
+        /// Staff member ID creating the order (optional, defaults to 1)
         /// </summary>
         /// <example>1</example>
-        [Required(ErrorMessage = "StaffId is required")]
-        [Range(1, int.MaxValue, ErrorMessage = "StaffId must be greater than 0")]
-        public int StaffId { get; set; }
+        public int StaffId { get; set; } = 1;
 
         /// <summary>
         /// Customer ID (optional)
@@ -109,26 +108,86 @@ namespace PottaAPI.Models
     /// </example>
     public class WaitingTransactionItemDto
     {
+        private string _productId = "";
+        private string _name = "";
+        private string _unitType = "Base";
+        private decimal _unitsPerPackage = 1;
+        private decimal? _subTotal;
+
         /// <summary>
         /// Product ID (required)
         /// </summary>
         /// <example>PROD001</example>
-        [Required(ErrorMessage = "ProductId is required")]
-        public string ProductId { get; set; } = "";
+        public string ProductId
+        {
+            get => _productId;
+            set => _productId = value ?? "";
+        }
+
+        /// <summary>
+        /// Alias for Product ID when tablet sends "id"
+        /// </summary>
+        [JsonPropertyName("id")]
+        public string? Id
+        {
+            get => _productId;
+            set
+            {
+                if (!string.IsNullOrWhiteSpace(value) && string.IsNullOrWhiteSpace(_productId))
+                {
+                    _productId = value;
+                }
+            }
+        }
 
         /// <summary>
         /// Product name (required)
         /// </summary>
         /// <example>Burger</example>
-        [Required(ErrorMessage = "Product name is required")]
-        public string Name { get; set; } = "";
+        public string Name
+        {
+            get => _name;
+            set => _name = value ?? "";
+        }
+
+        /// <summary>
+        /// Alias for Product Name when tablet sends "title"
+        /// </summary>
+        [JsonPropertyName("title")]
+        public string? Title
+        {
+            get => _name;
+            set
+            {
+                if (!string.IsNullOrWhiteSpace(value) && string.IsNullOrWhiteSpace(_name))
+                {
+                    _name = value;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Alias for Product Name when tablet sends "productName"
+        /// </summary>
+        [JsonPropertyName("productName")]
+        public string? ProductName
+        {
+            get => _name;
+            set
+            {
+                if (!string.IsNullOrWhiteSpace(value) && string.IsNullOrWhiteSpace(_name))
+                {
+                    _name = value;
+                }
+            }
+        }
 
         /// <summary>
         /// Quantity ordered (minimum 1)
         /// </summary>
         /// <example>2</example>
         [Range(1, int.MaxValue, ErrorMessage = "Quantity must be at least 1")]
-        public int Quantity { get; set; }
+        public int Quantity { get; set; } = 1;
 
         /// <summary>
         /// Unit price
@@ -136,6 +195,22 @@ namespace PottaAPI.Models
         /// <example>5000</example>
         [Range(0, double.MaxValue, ErrorMessage = "Price cannot be negative")]
         public decimal Price { get; set; }
+
+        /// <summary>
+        /// Alias for Price when tablet sends "salesPrice"
+        /// </summary>
+        [JsonPropertyName("salesPrice")]
+        public decimal? SalesPrice
+        {
+            get => Price;
+            set
+            {
+                if (value.HasValue && Price == 0)
+                {
+                    Price = value.Value;
+                }
+            }
+        }
 
         /// <summary>
         /// Discount amount
@@ -188,13 +263,21 @@ namespace PottaAPI.Models
         /// Unit type for multi-unit pricing
         /// </summary>
         /// <example>Base</example>
-        public string UnitType { get; set; } = "Base";
+        public string UnitType
+        {
+            get => _unitType;
+            set => _unitType = string.IsNullOrWhiteSpace(value) ? "Base" : value;
+        }
 
         /// <summary>
         /// Units per package for inventory tracking
         /// </summary>
         /// <example>1</example>
-        public decimal UnitsPerPackage { get; set; } = 1;
+        public decimal UnitsPerPackage
+        {
+            get => _unitsPerPackage <= 0 ? 1 : _unitsPerPackage;
+            set => _unitsPerPackage = value <= 0 ? 1 : value;
+        }
         
         /// <summary>
         /// Is this a bundle item
@@ -209,7 +292,12 @@ namespace PottaAPI.Models
         public bool IsRecipe { get; set; } = false;
 
         // Calculated properties (matches WPF app)
-        public decimal SubTotal => (Price * Quantity) - Discount;
+        public decimal SubTotal
+        {
+            get => _subTotal ?? Math.Max(0, (Price * Quantity) - Discount);
+            set => _subTotal = value;
+        }
+
         public decimal Total { get; set; } // Includes modifiers and tax
         public decimal TaxAmount { get; set; } = 0;
         

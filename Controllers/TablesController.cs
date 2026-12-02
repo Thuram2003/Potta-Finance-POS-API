@@ -93,16 +93,20 @@ namespace PottaAPI.Controllers
 
         /// <summary>Change a table's status (Available, Occupied, Reserved, Not Available).</summary>
         /// <remarks>
-        /// Single endpoint for all table status transitions. Valid status values:
-        /// - <c>Available</c> table is free
-        /// - <c>Occupied</c> customers are seated
+        /// Single endpoint for all table status transitions. Valid status values (case-insensitive):
+        /// - <c>Available</c> table is free (also used for partial seat occupancy when seat selection is on)
+        /// - <c>Occupied</c> customers are seated / table fully in use
         /// - <c>Reserved</c> table is booked
         /// - <c>Not Available</c> table is out of service
         ///
+        /// When <c>enableSeatSelection</c> is on and seats exist, requesting Occupied while any seat
+        /// is still free keeps the table Available (partial). When seat selection is off, Occupied
+        /// is applied directly. Read preferences from <c>GET /api/Settings/pos</c>.
+        ///
         /// Sample request:
         ///
-        ///     PATCH /api/tables/TBL-001/status
-        ///     { "status": "Occupied", "updatedByStaffId": 3 }
+        ///     PATCH /api/Tables/TBL-001/status
+        ///     { "status": "Occupied", "customerId": "CUST-001", "transactionId": "TXN-001" }
         /// </remarks>
         /// <param name="tableId">The table's unique identifier</param>
         /// <response code="200">Status updated</response>
@@ -126,7 +130,11 @@ namespace PottaAPI.Controllers
                 var success = await _tableService.UpdateTableStatusAsync(tableId, statusDto);
                 if (!success)
                 {
-                    return NotFound(new { message = $"Table with ID {tableId} not found" });
+                    // Distinguish missing table vs rejected/invalid status
+                    var existing = await _tableService.GetTableByIdAsync(tableId);
+                    if (existing == null)
+                        return NotFound(new { message = $"Table with ID {tableId} not found" });
+                    return BadRequest(new { message = "Could not update table status. Check the status value and seat selection rules." });
                 }
                 return Ok(new { message = "Table status updated successfully" });
             }
@@ -158,11 +166,15 @@ namespace PottaAPI.Controllers
             }
         }
 
-        /// <summary>Change a seat's status (Available, Occupied, Reserved, etc.).</summary>
+        /// <summary>Change a seat's status (Available, Occupied, Reserved, Not Available).</summary>
         /// <remarks>
+        /// Status values are case-insensitive. After a successful seat update, when seat selection
+        /// is enabled the parent table status is synced: all seats Occupied → table Occupied;
+        /// otherwise Available (unless the table is Reserved / Not Available).
+        ///
         /// Sample request:
         ///
-        ///     PATCH /api/tables/seats/SEAT-001/status
+        ///     PATCH /api/Tables/seats/SEAT-001/status
         ///     { "status": "Occupied", "customerId": "CUST-001" }
         /// </remarks>
         /// <param name="seatId">The seat's unique identifier</param>

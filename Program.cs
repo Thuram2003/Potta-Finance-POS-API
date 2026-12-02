@@ -49,7 +49,12 @@ try
     builder.Services.Configure<ApiOptions>(builder.Configuration.GetSection(ApiOptions.SectionName));
     builder.Services.Configure<CorsOptions>(builder.Configuration.GetSection(CorsOptions.SectionName));
 
-    builder.Services.AddControllers();
+    builder.Services.AddControllers()
+        .AddJsonOptions(options =>
+        {
+            options.JsonSerializerOptions.NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString;
+            options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
+        });
     builder.Services.AddEndpointsApiExplorer();
 
     builder.Services.AddSwaggerGen(c =>
@@ -91,6 +96,8 @@ try
                     Message = x.ErrorMessage
                 }))
                 .ToList();
+
+            Log.Warning("Validation failed for {Path}: {@ValidationErrors}", context.HttpContext.Request.Path, errors);
 
             var response = new
             {
@@ -157,11 +164,12 @@ try
     builder.Services.AddSingleton<IItemService, ItemService>();
     
     builder.Services.AddScoped<IOrderService, OrderService>();
-    builder.Services.AddScoped<ITableService, TableService>();
-    builder.Services.AddScoped<IStaffService, StaffService>();
-    builder.Services.AddScoped<ITaxService, TaxService>();
-    builder.Services.AddScoped<IDiscountService, DiscountService>();
-    builder.Services.AddScoped<IFloorPlanService, FloorPlanService>();
+builder.Services.AddScoped<ITableService, TableService>();
+builder.Services.AddScoped<IPosSettingsService, PosSettingsService>();
+builder.Services.AddScoped<IStaffService, StaffService>();
+builder.Services.AddScoped<ITaxService, TaxService>();
+builder.Services.AddScoped<IDiscountService, DiscountService>();
+builder.Services.AddScoped<IFloorPlanService, FloorPlanService>();
     builder.Services.AddScoped<IOrderOperationsService, OrderOperationsService>();
     builder.Services.AddScoped<IBillRequestService, BillRequestService>();
     builder.Services.AddScoped<IOrderTaxService, OrderTaxService>();
