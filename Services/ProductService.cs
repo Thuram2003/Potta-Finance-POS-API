@@ -41,7 +41,7 @@ namespace PottaAPI.Services
             // Optimized query: Use JOIN for variation counts instead of correlated subqueries
             // This prevents N+1 query pattern and improves performance by 90-95%
             var sql = @"
-                SELECT p.productId, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice,
+                SELECT p.productId AS Id, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice,
                        p.imagePath, p.inventoryOnHand, p.reorderPoint, p.status, p.taxable,
                        p.taxId, p.createdDate, p.modifiedDate, p.unitOfMeasure, p.categories,
                        COALESCE(v.variationCount, 0) as variationCount,
@@ -86,7 +86,7 @@ namespace PottaAPI.Services
 
             // Optimized query: Use JOIN for variation count instead of correlated subquery
             var sql = @"
-                SELECT p.productId, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice, p.imagePath,
+                SELECT p.productId AS Id, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice, p.imagePath,
                        p.inventoryOnHand, p.reorderPoint, p.status, p.taxable, p.taxId, p.createdDate, p.modifiedDate,
                        p.unitOfMeasure, p.categories,
                        COALESCE(v.variationCount, 0) as variationCount,
@@ -157,7 +157,7 @@ namespace PottaAPI.Services
 
             // Optimized query with JOIN for variation counts
             var sql = @"
-                SELECT p.productId, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice, p.imagePath,
+                SELECT p.productId AS Id, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice, p.imagePath,
                        p.inventoryOnHand, p.reorderPoint, p.status, p.taxable, p.taxId, p.createdDate, p.modifiedDate,
                        p.unitOfMeasure, p.categories,
                        COALESCE(v.variationCount, 0) as variationCount,
@@ -196,7 +196,7 @@ namespace PottaAPI.Services
 
             // Optimized query with JOIN for variation counts
             var sql = @"
-                SELECT p.productId, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice, p.imagePath,
+                SELECT p.productId AS Id, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice, p.imagePath,
                        p.inventoryOnHand, p.reorderPoint, p.status, p.taxable, p.taxId, p.createdDate, p.modifiedDate,
                        p.unitOfMeasure, p.categories,
                        COALESCE(v.variationCount, 0) as variationCount,
@@ -233,7 +233,7 @@ namespace PottaAPI.Services
             await connection.OpenAsync();
 
             var sql = @"
-                SELECT p.productId, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice,
+                SELECT p.productId AS Id, p.name, p.sku, p.type, p.description, p.cost, p.salesPrice,
                        p.imagePath, p.inventoryOnHand, p.reorderPoint, p.status, p.taxable,
                        p.taxId, p.createdDate, p.modifiedDate, p.unitOfMeasure, p.categories,
                        p.hasVariations, p.variationCount, p.isIngredient,
